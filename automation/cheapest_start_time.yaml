@@ -1,0 +1,236 @@
+# icon: timer
+# device_types: [washing_machine, dishwasher, dryer, washer_dryer]
+# tags: [energy price, planning]
+blueprint:
+  name: "WashData: find the cheapest start for a program"
+  description: >-
+    Finds the cheapest time to start a program from a spot price forecast,
+    pricing each part of the run at the time the program draws that energy,
+    and writes it to a date and time helper.
+
+
+    Risk: it never starts the appliance. It only writes the helper and runs
+    your optional actions when the cheapest start moves.
+
+
+    Needs WashData 0.5.9 or newer.
+  domain: automation
+  author: WashData
+  input:
+    washdata_device:
+      name: Appliance
+      description: The WashData device that runs the program.
+      selector:
+        device:
+          filter:
+            - integration: ha_washdata
+    program_sensor:
+      name: Program
+      description: >-
+        The program's "Profile ... Count" sensor on that appliance. Its learned
+        power curve says when the run draws its energy.
+      selector:
+        entity:
+          filter:
+            - integration: ha_washdata
+              domain: sensor
+    price_sensor:
+      name: Price sensor
+      description: A sensor with the price forecast in its attributes, such as Nord Pool or ENTSO-e.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    price_attributes:
+      name: Forecast attributes
+      description: >-
+        The attributes that hold the price lists, separated by commas. Nord Pool:
+        raw_today, raw_tomorrow. ENTSO-e: prices.
+      default: raw_today, raw_tomorrow
+      selector:
+        text:
+    horizon_hours:
+      name: Start within
+      description: Search start times from now to this many hours ahead. The whole run must fall inside the forecast.
+      default: 24
+      selector:
+        number:
+          min: 1
+          max: 48
+          unit_of_measurement: h
+    start_helper:
+      name: Write the start to
+      description: A date and time helper (input_datetime with date and time) that receives the cheapest start.
+      selector:
+        entity:
+          filter:
+            - domain: input_datetime
+    when_changed:
+      name: When the cheapest start moves
+      description: >-
+        Optional actions, such as a notification, run when a planned start still
+        ahead moves. Variables: cheapest_start, program_end, cheapest_cost,
+        start_now_cost (estimates, price unit x kWh).
+      default: []
+      selector:
+        action: {}
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input price_sensor
+  - trigger: time_pattern
+    minutes: /30
+  # A finished run may have changed the program's learned curve.
+  - trigger: ha_washdata.cycle_finished
+    target:
+      device_id: !input washdata_device
+
+variables:
+  device: !input washdata_device
+  program_sensor: !input program_sensor
+  price_sensor: !input price_sensor
+  price_attributes: !input price_attributes
+  horizon_hours: !input horizon_hours
+  start_helper: !input start_helper
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ device_id(program_sensor) != device }}"
+    then:
+      - stop: The Program sensor is not on the chosen appliance.
+  - variables:
+      buckets: "{{ state_attr(program_sensor, 'power_profile') or [] }}"
+  - if:
+      - condition: template
+        value_template: >-
+          {{ buckets is string or buckets is mapping or buckets | length == 0 }}
+    then:
+      - stop: >-
+          The Program sensor has no power_profile: pick a program's Profile ... Count
+          sensor, after at least one completed cycle of that program.
+  - variables:
+      # The sensor gives the mean watts per bucket of power_profile_interval_min
+      # minutes. The run lasts average_length_min (the program's average length,
+      # which WashData's countdown starts from) when that falls in the last
+      # bucket, whose mean covers only the part of the curve inside it; else
+      # the whole buckets. Each bucket's energy is spread over the quarter hours
+      # it overlaps, by overlap.
+      run_min: >-
+        {% set iv = state_attr(program_sensor, 'power_profile_interval_min') | float(15) %}
+        {% set full = (buckets | length) * ([iv, 1] | max) %}
+        {% set avg = state_attr(program_sensor, 'average_length_min') | float(0) %}
+        {{ avg if avg > full - ([iv, 1] | max) and avg <= full else full }}
+      slots: >-
+        {% set iv = [state_attr(program_sensor, 'power_profile_interval_min') | float(15), 1] | max %}
+        {% set n = buckets | length %}
+        {% set out = namespace(q=[]) %}
+        {% for j in range((run_min / 15) | round(0, 'ceil') | int) %}
+          {% set lo = j * 15 %}
+          {% set hi = [lo + 15, run_min] | min %}
+          {% set acc = namespace(wh=0) %}
+          {% for k in range((lo / iv) | round(0, 'floor') | int,
+                            [n, (hi / iv) | round(0, 'ceil') | int] | min) %}
+            {% set overlap = [hi, [k * iv + iv, run_min] | min] | min - [lo, k * iv] | max %}
+            {% if overlap > 0 %}
+              {% set acc.wh = acc.wh + (buckets[k] | float(0)) * overlap / 60 %}
+            {% endif %}
+          {% endfor %}
+          {% set out.q = out.q + [acc.wh | round(3)] %}
+        {% endfor %}
+        {{ out.q }}
+  - variables:
+      # The prices of every listed attribute (Nord Pool items are {start, end,
+      # value}, ENTSO-e items {time, price}) laid on a quarter-hour grid, 15 or
+      # 60 minute prices alike. Each quarter-hour start in the window is priced
+      # as the sum of the program's quarter-hour energies times the price of
+      # their quarter; a start whose run is not fully priced is skipped.
+      plan: >-
+        {% set q = 900 %}
+        {% set ns = namespace(rows=[]) %}
+        {% for name in (price_attributes | string).split(',') | map('trim') | reject('eq', '') %}
+          {% set items = state_attr(price_sensor, name) %}
+          {% if items is iterable and items is not string and items is not mapping %}
+            {% for it in items if it is mapping %}
+              {% set start = it.get('start') or it.get('time') or it.get('hour') or it.get('startsAt') %}
+              {% set value = [it.get('value'), it.get('price'), it.get('total')]
+                 | select('is_number') | list | first | default(none) %}
+              {% set ts = as_timestamp(start, none) if start else none %}
+              {% if ts is not none and value is not none %}
+                {% set ns.rows = ns.rows + [[ts, as_timestamp(it.get('end'), none), value | float]] %}
+              {% endif %}
+            {% endfor %}
+          {% endif %}
+        {% endfor %}
+        {% set rows = ns.rows | sort(attribute='0') %}
+        {% set gap = namespace(step=none, prev=none) %}
+        {% for r in rows %}
+          {% if gap.prev is not none and r[0] > gap.prev
+                and (gap.step is none or r[0] - gap.prev < gap.step) %}
+            {% set gap.step = r[0] - gap.prev %}
+          {% endif %}
+          {% set gap.prev = r[0] %}
+        {% endfor %}
+        {% set step = gap.step or 3600 %}
+        {% set base = ((rows[0][0] / q) | round(0, 'floor') * q) if rows else 0 %}
+        {% set grid = namespace(p=[]) %}
+        {% for r in rows %}
+          {% set first = ((r[0] - base) / q) | round(0, 'floor') | int %}
+          {% set count = (((r[1] or r[0] + step) - r[0]) / q) | round | int %}
+          {% if first >= grid.p | length and count > 0 %}
+            {% set grid.p = grid.p + [none] * (first - grid.p | length) + [r[2]] * count %}
+          {% endif %}
+        {% endfor %}
+        {% set now_ts = as_timestamp(now()) %}
+        {% set first_c = ((now_ts - base) / q) | round(0, 'ceil') | int %}
+        {% set last_c = ((now_ts + horizon_hours | float * 3600 - base) / q) | round(0, 'floor') | int %}
+        {% set best = namespace(cost=none, idx=none, now=none) %}
+        {% for c in range([first_c, 0] | max, [last_c, grid.p | length - 1] | min + 1) %}
+          {% set acc = namespace(cost=0, ok=true) %}
+          {% for k in range(slots | length) if slots[k] > 0 %}
+            {% set i = c + k %}
+            {% if i >= grid.p | length or grid.p[i] is none %}
+              {% set acc.ok = false %}
+            {% else %}
+              {% set acc.cost = acc.cost + slots[k] * grid.p[i] %}
+            {% endif %}
+          {% endfor %}
+          {% if acc.ok %}
+            {% if c == first_c %}{% set best.now = acc.cost / 1000 %}{% endif %}
+            {% if best.cost is none or acc.cost / 1000 < best.cost %}
+              {% set best.cost = acc.cost / 1000 %}
+              {% set best.idx = c %}
+            {% endif %}
+          {% endif %}
+        {% endfor %}
+        {{ {'start': base + best.idx * q if best.idx is not none else none,
+            'cost': best.cost, 'now_cost': best.now} }}
+  - if:
+      - condition: template
+        value_template: "{{ plan.start is none }}"
+    then:
+      - stop: No price forecast covers a whole run of the program in the search window.
+  - variables:
+      previous: "{{ state_attr(start_helper, 'timestamp') }}"
+      cheapest_start: "{{ (plan.start | as_datetime | as_local).isoformat() }}"
+      program_end: "{{ ((plan.start + run_min * 60) | as_datetime | as_local).isoformat() }}"
+      cheapest_cost: "{{ plan.cost | round(4) }}"
+      start_now_cost: "{{ plan.now_cost | round(4) if plan.now_cost is not none else none }}"
+  - action: input_datetime.set_datetime
+    target:
+      entity_id: !input start_helper
+    data:
+      timestamp: "{{ plan.start }}"
+  - if:
+      - condition: template
+        # A planned start still ahead that moved (a new forecast); a passed one
+        # replaced by the next is written silently, so no notification at night.
+        value_template: >-
+          {{ not is_number(previous)
+             or (previous | float > as_timestamp(now())
+                 and (previous | float - plan.start) | abs >= 60) }}
+    then:
+      - sequence: !input when_changed
