@@ -86,7 +86,7 @@ def test_header_and_description_give_the_catalog_entry(tmp_path: Path) -> None:
     (("washdata_device:", "device:"), "washdata_device"),
     (("- integration: ha_washdata", "- integration: zha"), "filtered to integration"),
     (("device_id: !input washdata_device", "device_id: washdata_device"), "target it at"),
-    (("trigger: ha_washdata.cycle_finished", "trigger: state"), "every trigger is a WashData trigger"),
+    (("trigger: ha_washdata.cycle_finished", "trigger: state"), "at least one trigger is a WashData trigger"),
     (("triggers:", "trigger:"), "triggers: and actions:"),
     (("Needs WashData 0.5.9 or newer.", "Needs WashData 0.5.8 or newer."), "0.5.9 or newer"),
     (("Needs WashData 0.5.9 or newer.", "Needs WashData v1 or newer."), "version line"),
@@ -95,6 +95,17 @@ def test_header_and_description_give_the_catalog_entry(tmp_path: Path) -> None:
 def test_a_broken_rule_is_named(tmp_path: Path, change: tuple[str, str], message: str) -> None:
     errors = _template(tmp_path, GOOD.replace(*change)).check()
     assert any(message in e for e in errors), errors
+
+
+def test_other_triggers_may_join_a_washdata_trigger(tmp_path: Path) -> None:
+    """A planner (#554) also runs on a price sensor and a clock."""
+    extra = "triggers:\n  - trigger: state\n    entity_id: sensor.price\n  - trigger: time_pattern\n    minutes: /30\n"
+    assert _template(tmp_path, GOOD.replace("triggers:\n", extra)).check() == []
+    # The WashData one is still held to its device.
+    mistargeted = GOOD.replace("triggers:\n", extra).replace(
+        "device_id: !input washdata_device", "device_id: abc123"
+    )
+    assert any("target it at" in e for e in _template(tmp_path, mistargeted).check())
 
 
 def test_a_bad_file_name_is_named(tmp_path: Path) -> None:

@@ -39,7 +39,8 @@ blueprint:
 - Short text: name up to 60 characters, description up to 400 with a first paragraph of up to 200.
   Put detail in the input descriptions.
 - Input `washdata_device`: a device selector filtered to `integration: ha_washdata`. Trigger on
-  WashData's triggers (`trigger: ha_washdata.<type>`, targeted at that input).
+  WashData's triggers (`trigger: ha_washdata.<type>`, targeted at that input). Other triggers, such
+  as a price sensor or a clock, may join them, but at least one trigger is WashData's.
 - Give every other input a default where one makes sense: the template then installs in one click.
 - Say plainly what it switches or sends and what can go wrong; start that paragraph with `Risk:` and
   WashData highlights it. Never start a heating appliance's program. Restoring a plug's power is fine

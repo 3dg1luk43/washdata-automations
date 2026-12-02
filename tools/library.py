@@ -299,10 +299,13 @@ class Template:
         triggers = data["triggers"] if isinstance(data["triggers"], list) else [data["triggers"]]
         if not triggers:
             errors.append("there is no trigger")
-        for trig in triggers:
-            if not (isinstance(trig, dict) and str(trig.get("trigger", "")).startswith(TRIGGER_PREFIX)):
-                errors.append("every trigger is a WashData trigger: trigger: ha_washdata.<type>")
-                break
+        # Other triggers (a price forecast, a clock) may join WashData's (#554),
+        # but every template follows its device through at least one of them.
+        if triggers and not any(
+            isinstance(trig, dict) and str(trig.get("trigger", "")).startswith(TRIGGER_PREFIX)
+            for trig in triggers
+        ):
+            errors.append("at least one trigger is a WashData trigger: trigger: ha_washdata.<type>")
         for trig in washdata_triggers(data):
             target = trig.get("target")
             device_id = target.get("device_id") if isinstance(target, dict) else None
