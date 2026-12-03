@@ -15,6 +15,7 @@ blueprint:
 
     Needs WashData 0.5.9 or newer.
   domain: automation
+  source_url: https://github.com/3dg1luk43/washdata-automations/blob/main/automation/cheapest_start_time.yaml
   author: WashData
   input:
     washdata_device:

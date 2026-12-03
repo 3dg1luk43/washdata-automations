@@ -1,6 +1,75 @@
 {
   "templates": [
     {
+      "id": "cheapest_start_time",
+      "name": "Find the cheapest start for a program",
+      "description": "Finds the cheapest time to start a program from a spot price forecast, pricing each part of the run at the time the program draws that energy, and writes it to a date and time helper.\n\nRisk: it never starts the appliance. It only writes the helper and runs your optional actions when the cheapest start moves.\n\nNeeds WashData 0.5.9 or newer.",
+      "summary": "Finds the cheapest time to start a program from a spot price forecast, pricing each part of the run at the time the program draws that energy, and writes it to a date and time helper.",
+      "risk": "Risk: it never starts the appliance. It only writes the helper and runs your optional actions when the cheapest start moves.",
+      "author": "WashData",
+      "device_types": [
+        "washing_machine",
+        "dishwasher",
+        "dryer",
+        "washer_dryer"
+      ],
+      "min_version": "0.5.9",
+      "tags": [
+        "energy price",
+        "planning"
+      ],
+      "icon": "timer",
+      "inputs": [
+        {
+          "key": "washdata_device",
+          "name": "Appliance",
+          "description": "The WashData device that runs the program.",
+          "required": true
+        },
+        {
+          "key": "program_sensor",
+          "name": "Program",
+          "description": "The program's \"Profile ... Count\" sensor on that appliance. Its learned power curve says when the run draws its energy.",
+          "required": true
+        },
+        {
+          "key": "price_sensor",
+          "name": "Price sensor",
+          "description": "A sensor with the price forecast in its attributes, such as Nord Pool or ENTSO-e.",
+          "required": true
+        },
+        {
+          "key": "price_attributes",
+          "name": "Forecast attributes",
+          "description": "The attributes that hold the price lists, separated by commas. Nord Pool: raw_today, raw_tomorrow. ENTSO-e: prices.",
+          "required": false
+        },
+        {
+          "key": "horizon_hours",
+          "name": "Start within",
+          "description": "Search start times from now to this many hours ahead. The whole run must fall inside the forecast.",
+          "required": false
+        },
+        {
+          "key": "start_helper",
+          "name": "Write the start to",
+          "description": "A date and time helper (input_datetime with date and time) that receives the cheapest start.",
+          "required": true
+        },
+        {
+          "key": "when_changed",
+          "name": "When the cheapest start moves",
+          "description": "Optional actions, such as a notification, run when a planned start still ahead moves. Variables: cheapest_start, program_end, cheapest_cost, start_now_cost (estimates, price unit x kWh).",
+          "required": false
+        }
+      ],
+      "urls": {
+        "file": "https://github.com/3dg1luk43/washdata-automations/blob/main/automation/cheapest_start_time.yaml",
+        "raw": "https://raw.githubusercontent.com/3dg1luk43/washdata-automations/main/automation/cheapest_start_time.yaml",
+        "import": "https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2F3dg1luk43%2Fwashdata-automations%2Fblob%2Fmain%2Fautomation%2Fcheapest_start_time.yaml"
+      }
+    },
+    {
       "id": "cycle_running_indicator",
       "name": "Turn something on while a cycle runs",
       "description": "Turns a light, switch or toggle helper on when a WashData cycle starts and off when it ends, also after a false start.\n\nNeeds WashData 0.5.9 or newer.",

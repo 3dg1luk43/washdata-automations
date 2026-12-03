@@ -1,4 +1,18 @@
 {
+  "cheapest_start_time": {
+    "device_types": [
+      "washing_machine",
+      "dishwasher",
+      "dryer",
+      "washer_dryer"
+    ],
+    "min_version": "0.5.9",
+    "tags": [
+      "energy price",
+      "planning"
+    ],
+    "icon": "timer"
+  },
   "cycle_running_indicator": {
     "device_types": [
       "all"
